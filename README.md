@@ -11,7 +11,7 @@ This document summarizes the complete computational workflow executed on a works
 | **1** | Library Protonation State Assignment (pH 7.0, single state, salt stripping & neutralization) | [MolSanitizer](https://github.com/Carlssonlab/MolSanitizer) `v0.8.0` ([protonate_enamine.py](protonate_enamine.py)) | 32 CPU cores (`ProcessPoolExecutor`) | `460,160` compounds (`66.7 MB` CSV) | `460,160` protonated SMILES (`24.0 MB` CSV) | **79.97 s** *(1.33 min)* | **5,754 cmpds/s** |
 | **2** | GPU 3D Conformer Generation (`10` ETKDGv3 conformers/mol, explicit Hs, `rdkit-binary-zstd`) | [NVIDIA nvMolKit](https://github.com/NVIDIA-BioNeMo/nvMolKit) `v0.7.0` ([generate_conformers_nvmolkit.py](generate_conformers_nvmolkit.py)) | RTX PRO 5000 Blackwell GPU + 32 CPU threads | `460,160` protonated SMILES | `460,144` mols / `4,601,440` conformers (`2.24 GB` `.bin.zst`) | **1,413.90 s** *(23.57 min)* | **325 mols/s** (**3,254 confs/s**) |
 | **3** | ROSHAMBO3 Format-3 Shape + Pharmacophore (`--color`) Corpus Build | [ROSHAMBO3](https://github.com/kimiatx-oss/roshambo3) `v1.0.0` (`roshambo3 prepare`) | 32 CPU cores (`--workers 0`) | `4,601,440` conformers (`2.24 GB` `.bin.zst`) | 5 size-bucketed `.r3g` groups (`134.3 B/conf`, `~618 MB`) | **149.60 s** *(2.49 min)* | **3,076 mols/s** (**30,758 confs/s**) |
-| **4** | Query Preparation (Protonation at pH 7.0 + `1` ETKDGv3 conformer/lead) | `MolSanitizer` + `nvMolKit` | RTX PRO 5000 Blackwell GPU + CPU | `211` lead molecules (`fragment_lead_pairs_with_PDB.csv`) | `211` 3D query conformers ([lead_queries.sdf](lead_queries.sdf)) | **6.10 s** | **34.6 queries/s** |
+| **4** | Query Preparation (Protonation at pH 7.0 + `1` ETKDGv3 conformer/lead) | `MolSanitizer` + `nvMolKit` | RTX PRO 5000 Blackwell GPU + CPU | `211` lead molecules ([fragment_lead_pairs_with_PDB.csv](fragment_lead_pairs_with_PDB.csv)) | `211` 3D query conformers (`lead_queries.sdf`) | **6.10 s** | **34.6 queries/s** |
 | **5** | 3D Shape + Color Combo Virtual Screen (`211` queries × `4,601,440` conformers, molecule Top-10) | `ROSHAMBO3` `v1.0.0` CUDA Backend ([screen_leads_roshambo3.py](screen_leads_roshambo3.py)) | RTX PRO 5000 Blackwell GPU (`backend="cuda"`) | `970,903,840` query–conformer 3D pairs | `2,110` distinct top-10 molecule hits + aligned 3D poses | **44.79 s** *(0.75 min)* | **21.68M 3D alignments/s** |
 | **6** | 2D RDKit Kekulé SVG Rendering, Pose Extraction & Interactive HTML Visualizer Build | RDKit `MolDraw2DSVG` + `3Dmol.js` ([build_roshambo3_visualizer.py](build_roshambo3_visualizer.py)) | CPU | `211` queries + `2,110` aligned 3D hits | [roshambo3_lead_hits_visualizer.html](roshambo3_lead_hits_visualizer.html) (`40.04 MB`) | **11.40 s** | — |
 | **Total** | **Full End-to-End Pipeline** | **MolSanitizer → nvMolKit → ROSHAMBO3** | **32 CPUs + 1 Blackwell GPU** | **`460,160` Library + `211` Queries** | **`4.6M` Confs + `2,110` 3D Hits** | **1,705.76 s** *(28.43 min)* | — |
@@ -28,12 +28,12 @@ This document summarizes the complete computational workflow executed on a works
 - **Timing & Output**:
   - **Initial run with `pH_range=1` (spanning pH 6–8)**: Processed `460,160` compounds into `526,667` protomers in **119.31 seconds** (**3,857 input cmpds/s**).
   - **Final run with strict single protonation state at `pH=7.0`**: Processed all `460,160` compounds into exactly `460,160` protonated rows in **79.97 seconds** (**5,754 cmpds/s**) with 100% coverage and zero failures.
-  - Saved to [Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv](Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv).
+  - Saved to `Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv`.
 
 ---
 
 ### Step 2: GPU 3D Conformer Generation (`NVIDIA nvMolKit`)
-- **Input**: [Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv](Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv) (`460,160` protonated compounds).
+- **Input**: `Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv` (`460,160` protonated compounds).
 - **Format Selection for ROSHAMBO3**:
   - Inspected the [ROSHAMBO3](https://github.com/kimiatx-oss/roshambo3) codebase (`src/roshambo3/prep/sources.py`) and selected its native high-throughput **`rdkit-binary-zstd`** (`.bin.zst`) format rather than SDF.
   - Each record in `.bin.zst` is a 4-byte little-endian unsigned integer (`uint32`) length prefix followed by `mol.ToBinary(Chem.PropertyPickleOptions.AllProps)`, carrying all 10 3D conformers, explicit hydrogens (required for ROSHAMBO3's pharmacophore/color perception), and `_Name` set to the Enamine `Catalog ID`, compressed in a multi-threaded `zstandard` stream.
@@ -68,10 +68,10 @@ This document summarizes the complete computational workflow executed on a works
 ---
 
 ### Step 4: Lead Query Preparation (`211` Fragment-to-Lead Queries)
-- **Input**: `fragment_lead_pairs_with_PDB.csv` (`211` fragment-to-lead pairs spanning 2015–2023 literature benchmarks).
+- **Input**: [fragment_lead_pairs_with_PDB.csv](fragment_lead_pairs_with_PDB.csv) (`211` fragment-to-lead pairs spanning 2015–2023 literature benchmarks).
 - **Methodology**:
-  1. Assigned single protonation states at **pH 7.0** using **MolSanitizer** (`pH=7`, `pH_range=0`, `metal='off'` so the dirhodium complex in entry `2019 #15` was preserved intact) -> [lead_queries_protonated.csv](lead_queries_protonated.csv).
-  2. Added explicit hydrogens (`Chem.AddHs`) and generated **1 ETKDGv3 3D conformer** per lead molecule on the GPU with **nvMolKit** (with an automatic RDKit `enforceChirality=False` fallback for one bridged polycyclic cage, `Lead_095_2019_13`) -> [lead_queries.sdf](lead_queries.sdf).
+  1. Assigned single protonation states at **pH 7.0** using **MolSanitizer** (`pH=7`, `pH_range=0`, `metal='off'` so the dirhodium complex in entry `2019 #15` was preserved intact) -> `lead_queries_protonated.csv`.
+  2. Added explicit hydrogens (`Chem.AddHs`) and generated **1 ETKDGv3 3D conformer** per lead molecule on the GPU with **nvMolKit** (with an automatic RDKit `enforceChirality=False` fallback for one bridged polycyclic cage, `Lead_095_2019_13`) -> `lead_queries.sdf`.
 - **Timing**: **6.10 seconds** total for both protonation and 3D conformer generation across all 211 lead molecules (**100% coverage**, 211/211 conformers generated).
 
 ---
@@ -85,7 +85,7 @@ This document summarizes the complete computational workflow executed on a works
 - **Timing & Throughput**:
   - Screened **211 lead queries × 4,601,440 library conformers = 970,903,840 3D alignments** in **44.79 seconds** on a single RTX PRO 5000 Blackwell GPU.
   - **Throughput**: **21.68 million 3D shape + pharmacophore alignments/second** (**0.212 seconds per query** across 4.6M conformers).
-  - Extracted all **2,110 top-10 hit records** (`211 queries × 10 hits`) along with their optimal 3D rigid-body transformation quaternions and translations (`res.aligned_poses()`) in [lead_roshambo3_top10_hits.csv](lead_roshambo3_top10_hits.csv).
+  - Extracted all **2,110 top-10 hit records** (`211 queries × 10 hits`) along with their optimal 3D rigid-body transformation quaternions and translations (`res.aligned_poses()`) in `lead_roshambo3_top10_hits.csv`.
 
 ---
 
@@ -122,19 +122,23 @@ Across all **211 fragment-to-lead queries**, the Rank #1 Enamine Hit Locator com
 
 ---
 
-## 4. Deliverables & File Manifest
+## 4. Repository Contents & File Manifest
 
+### Included in This Repository
 - **Interactive HTML Visualizer**:
-  - Artifact Preview: [roshambo3_lead_hits_visualizer.html](roshambo3_lead_hits_visualizer.html)
-  - Workspace Copy: [roshambo3_lead_hits_visualizer.html](roshambo3_lead_hits_visualizer.html)
-- **Datasets & Results**:
-  - [Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv](Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv) — All `460,160` pH 7.0 protonated Enamine compounds
-  - [lead_roshambo3_top10_hits.csv](lead_roshambo3_top10_hits.csv) — All `2,110` top-10 hit rows with shape, color, and combo Tanimoto scores
-  - [lead_queries_protonated.csv](lead_queries_protonated.csv) & [lead_queries.sdf](lead_queries.sdf) — Protonated lead queries and 3D query conformers
-  - [lead_roshambo3_results.json](lead_roshambo3_results.json) — Complete JSON payload containing 2D Kekulé SVGs and 3D aligned V2000 SDF blocks
-  - Not included (too large to host): `Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_confs10.bin.zst` (`2.24 GB`) and `enamine_hll_corpus/` (Format-3 ROSHAMBO3 corpus)
+  - [roshambo3_lead_hits_visualizer.html](roshambo3_lead_hits_visualizer.html) — Self-contained interactive 2D/3D visualizer (`40.04 MB`, download and open locally in a browser)
+- **Benchmark Query Dataset**:
+  - [fragment_lead_pairs_with_PDB.csv](fragment_lead_pairs_with_PDB.csv) — `211` literature fragment-to-lead pairs with PDB IDs (`2015–2023`)
 - **Pipeline Scripts**:
   - [protonate_enamine.py](protonate_enamine.py) — 32-core parallel `MolSanitizer` protonation script
   - [generate_conformers_nvmolkit.py](generate_conformers_nvmolkit.py) — GPU `nvMolKit` conformer generator streaming directly to `rdkit-binary-zstd`
   - [screen_leads_roshambo3.py](screen_leads_roshambo3.py) — `ROSHAMBO3` CUDA screening, 3D pose extractor, and RDKit Kekulé SVG renderer
   - [build_roshambo3_visualizer.py](build_roshambo3_visualizer.py) — Self-contained interactive HTML visualizer builder
+
+### Generated Locally (Not Hosted in This Repository)
+- `Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_protonated.csv` — All `460,160` pH 7.0 protonated Enamine compounds (`24.0 MB`)
+- `Enamine_Hit_Locator_Library_plated_460160cmpds_20260301_confs10.bin.zst` — `4,601,440` 3D conformers in `rdkit-binary-zstd` format (`2.24 GB`)
+- `enamine_hll_corpus/` — Format-3 ROSHAMBO3 shape + color corpus (`~618 MB`)
+- `lead_queries_protonated.csv` & `lead_queries.sdf` — Protonated lead queries and 3D query conformers
+- `lead_roshambo3_top10_hits.csv` — All `2,110` top-10 hit rows with shape, color, and combo Tanimoto scores
+- `lead_roshambo3_results.json` — Complete JSON payload containing 2D Kekulé SVGs and 3D aligned V2000 SDF blocks (`40.0 MB`)
